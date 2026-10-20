@@ -155,27 +155,32 @@ ALLOCATE(eigvec_bare(n,n))
 ALLOCATE(vr(n,n))
 ALLOCATE(phmag_character(3,n))
 ALLOCATE(atomic_character(natom_species,n))
-! Solving full system
-call solve_system(natom,nmagpert,n,&
-                 &k_pp,k_ss,k_ps,k_sp,&
-                 &g_pp,g_ss,g_ps,g_sp,&
-                 &w,eigvec,phmag_character,atomic_character,&
-                 &atom_species)
-! Solving uncoupled ph-mag
-k_sp(:,:)=zero
-k_ps(:,:)=zero
-g_sp(:,:)=zero
-g_ps(:,:)=zero
-call solve_system(natom,nmagpert,n,&
-                 &k_pp,k_ss,k_ps,k_sp,&
-                 &g_pp,g_ss,g_ps,g_sp,&
-                 &w_ucpld,eigvec_ucpld) ! _ucpld = uncoupled
-! Solving bare uncoupled ph-mag
-g_pp(:,:)=zero
-call solve_system(natom,nmagpert,n,&
-                 &k_pp,k_ss,k_ps,k_sp,&
-                 &g_pp,g_ss,g_ps,g_sp,&
+solve: block
+  COMPLEX(dp) :: z_pp(nat3    ,nat3    )
+  COMPLEX(dp) :: z_ps(nat3    ,nmagpert)
+  COMPLEX(dp) :: z_sp(nmagpert,nat3    )
+  COMPLEX(dp) :: z_ss(nmagpert,nmagpert)
+  z_pp(:,:) = czero ! these will serve as dummies for uncoupled and bare systems
+  z_ps(:,:) = czero
+  z_sp(:,:) = czero
+  z_ss(:,:) = czero
+  ! Solving full system
+  call solve_system(natom,nmagpert,n,&
+                   &k_pp,k_ss,k_ps,k_sp,&
+                   &g_pp,g_ss,g_ps,g_sp,&
+                   &w,eigvec,phmag_character,atomic_character,&
+                   &atom_species)
+  ! Solving uncoupled ph-mag ! {k,p}_{sp,ps} set to zero
+  call solve_system(natom,nmagpert,n,&
+                   &k_pp,k_ss,z_ps,z_sp,&
+                   &g_pp,g_ss,z_ps,z_sp,&
+                   &w_ucpld,eigvec_ucpld) ! _ucpld = uncoupled
+  ! Solving bare uncoupled ph-mag ! g_pp set to zero
+  call solve_system(natom,nmagpert,n,&
+                   &k_pp,k_ss,z_ps,z_sp,&
+                   &z_pp,g_ss,z_ps,z_sp,&
                  &w_bare,eigvec_bare)
+end block solve
 
 WRITE(*,*) "Magnon-phonon frequencies | correction: bare (meV) | uncoupled (meV)"
 do i=1,n/2
@@ -193,11 +198,8 @@ do i=1,n/2
     w_ucpld(imode)*Ha_2_meV
 end do
 DEALLOCATE(w)
-! Bare and ucpld quantities are not to be used again
 DEALLOCATE(w_bare)
 DEALLOCATE(w_ucpld)
-DEALLOCATE(eigvec_bare)
-DEALLOCATE(eigvec_ucpld)
 
 WRITE(*,'(7x,a)') "Phononic    | Magnonic    | Coupled character (%):"
 ! do ii=n/2+1,n ! Only positive freq modes
@@ -291,16 +293,42 @@ phangmom_block: block
   ! end do
 end block phangmom_block
 
-! eigvec_output_block: block
-! integer :: iat
-! do imode=1,n/2
-!   WRITE(*,*) "Mode: ", imode
-!   pmode = n/2 + imode
-!   do iat=1,natom
-!     WRITE(*,'(i2,2x,6(f12.8,2x))') iat, eigvec(3*(iat-1)+1:3*iat,pmode)
+cryst_angmom: block
+  integer :: cam(n) ! crystal angular momentum
+  WRITE(*,*) "Computing CAM"
+  call compute_cam_phmag(eigvec,natom,nmagpert,n,cam)
+  do imode=1,n/2
+    pmode = imode + n/2
+    WRITE(*,*) imode, cam(pmode)
+  end do
+end block cryst_angmom
+
+! eigvec_analyze_block: block
+!   integer :: iat, jmode, ppmode
+!   REAL(dp) :: cross_prod(n)
+!   COMPLEX(dp) :: mat_M(n,n)
+
+!   mat_M = construct_M_matrix(natom,nmagpert,n,&
+!                             &g_ss,g_ps,g_sp)
+!   do imode=21,23 ! 1,n/2
+!     WRITE(*,*) "Mode: ", imode
+!     pmode = n/2 + imode
+!     ! do iat=1,natom
+!     !   WRITE(*,'(i2,2x,6(f12.8,2x))') iat, eigvec(3*(iat-1)+1:3*iat,pmode)
+!     ! end do
+!     do jmode=1,n
+!       ! ppmode = n/2 + jmode
+!       ! projection of coupled modes with uncoupled ones (still accounting for MBC)
+!       cross_prod(jmode) = real(DOT_PRODUCT(eigvec_ucpld(:,jmode), MATMUL(mat_M, eigvec(:,pmode))) / j_dpc)
+!       WRITE(*,*) "Cross product: ", cross_prod(jmode)
+!     end do
+!     WRITE(*,*) "sum(cross product): ", sum(cross_prod)
 !   end do
-! end do
-! end block eigvec_output_block
+!   WRITE(*,*) "Ok, this is not working due to the M-norm not being a real norm I guess..."
+! end block eigvec_analyze_block
+
+DEALLOCATE(eigvec_bare)
+DEALLOCATE(eigvec_ucpld)
 DEALLOCATE(eigvec)
 
 WRITE(*,'(a)') "Phonon atomic character (in % of total contribution, sum/=100%):"
@@ -384,7 +412,7 @@ integer,optional,intent(in)  :: atom_species(natom)
 
 !Local variables ------------------------------
 ! Scalar
-integer :: i,imode,nat3,nat6
+integer :: imode,nat3,nat6
 ! Array
 integer :: ind(n)
 ! Dynamical matrices
@@ -417,38 +445,16 @@ D_ss(:,:) = k_ss - matmul(g_sp,g_ps) /4
 ! left hand side correspond the lapack B matrix
 ! right hand side correspond the lapack A matrix
 WRITE(*,*) "Construction of the big matrices..."
-matA(:,:) = zero
-matB(:,:) = zero
+matA(:,:) = czero
+matB(:,:) = czero
 
 ! Left hand side first
-! First row
-do i=1,nat3
-  matB(i,nat3+i) = -cone
-end do
-matB(1:nat3,nat6+1:n) = g_ps /2
-! Second row
-do i=1,nat3
-  matB(nat3+i,i) = cone
-end do
-! Third row
-matB(nat6+1:n,1:nat3) = g_sp /2
-matB(nat6+1:n,nat6+1:n) = g_ss
-
+matB = construct_M_matrix(natom,nmagpert,n,&
+                         &g_ss,g_ps,g_sp)
 ! Right hand side
-! First row
-matA(1:nat3,     1:nat3) =  D_pp
-matA(1:nat3,nat3+1:nat6) = -g_pp /2
-matA(1:nat3,nat6+1:n   ) =  D_ps
-! Second row
-matA(nat3+1:nat6,1:nat3) = g_pp /2
-do i=1,nat3
-  matA(nat3+i,nat3+i) = cone
-end do
-matA(nat3+1:nat6,nat6+1:n) = g_ps /2
-! Third row
-matA(nat6+1:n,     1:nat3) = D_sp
-matA(nat6+1:n,nat3+1:nat6) = -g_sp /2
-matA(nat6+1:n,nat6+1:n) = D_ss
+matA = construct_D_matrix(natom,nmagpert,n,&
+                         &k_pp,k_ss,k_ps,k_sp,&
+                         &g_pp,g_ps,g_sp)
 
 WRITE(*,'(a)') "Solving system..."
 LHS(:,:) = matB(:,:) ! make a copy before the call (will be used for the
@@ -494,5 +500,92 @@ call compute_phmag_charac_per_mode(eigvec,natom,nmagpert,n,atom_species,LHS,&
                                    phmag_character,atomic_character)
 
 end subroutine solve_system
+
+function construct_M_matrix(natom,nmagpert,n,&
+                                &g_ss,g_ps,g_sp) result (M)
+
+!     (  0    -1    G_us)
+! M = (  1     0    0   )
+!     (  G_su  0    G_ss)
+
+integer,intent(in) :: natom,nmagpert,n
+COMPLEX(dp),intent(in) :: g_ss(nmagpert,nmagpert)
+COMPLEX(dp),intent(in) :: g_ps(natom*3,nmagpert)
+COMPLEX(dp),intent(in) :: g_sp(nmagpert,natom*3)
+
+integer :: i,nat3,nat6
+COMPLEX(dp) :: M(n,n)
+
+nat3=natom*3
+nat6=natom*6
+
+M(:,:) = czero
+! First row
+do i=1,nat3
+  M(i,nat3+i) = -cone
+end do
+M(1:nat3,nat6+1:n) = g_ps /2
+! Second row
+do i=1,nat3
+  M(nat3+i,i) = cone
+end do
+! Third row
+M(nat6+1:n,1:nat3) = g_sp /2
+M(nat6+1:n,nat6+1:n) = g_ss
+
+end function construct_M_matrix
+
+function construct_D_matrix(natom,nmagpert,n,&
+                                &k_pp,k_ss,k_ps,k_sp,&
+                                &g_pp,g_ps,g_sp) result (D)
+
+ !     ( D_pp,    -G_pp,   D_ps)
+ ! D = ( G_pp,     1,      G_ps)
+ !     ( D_sp,    -G_sp,   D_ss)
+
+integer,intent(in) :: natom,nmagpert,n
+COMPLEX(dp),intent(in) :: k_pp(natom*3,natom*3)
+COMPLEX(dp),intent(in) :: g_pp(natom*3,natom*3)
+COMPLEX(dp),intent(in) :: k_ss(nmagpert,nmagpert)
+COMPLEX(dp),intent(in) :: k_ps(natom*3,nmagpert)
+COMPLEX(dp),intent(in) :: g_ps(natom*3,nmagpert)
+COMPLEX(dp),intent(in) :: k_sp(nmagpert,natom*3)
+COMPLEX(dp),intent(in) :: g_sp(nmagpert,natom*3)
+! result
+COMPLEX(dp) :: D(n,n)
+! Dynamical matrices
+COMPLEX(dp) :: D_pp(natom*3,natom*3)
+COMPLEX(dp) :: D_ps(natom*3,nmagpert)
+COMPLEX(dp) :: D_sp(nmagpert,natom*3)
+COMPLEX(dp) :: D_ss(nmagpert,nmagpert)
+! Dummy integers
+integer :: i,nat3,nat6
+
+nat3=natom*3
+nat6=natom*6
+
+! Forming the dynamical matrices
+D_pp(:,:) = k_pp - matmul(g_pp,g_pp) /4
+D_ps(:,:) = k_ps - matmul(g_pp,g_ps) /4
+D_sp(:,:) = k_sp - matmul(g_sp,g_pp) /4
+D_ss(:,:) = k_ss - matmul(g_sp,g_ps) /4
+
+D(:,:) = czero
+! First row
+D(1:nat3,     1:nat3) =  D_pp
+D(1:nat3,nat3+1:nat6) = -g_pp /2
+D(1:nat3,nat6+1:n   ) =  D_ps
+! Second row
+D(nat3+1:nat6,1:nat3) = g_pp /2
+do i=1,nat3
+  D(nat3+i,nat3+i) = cone
+end do
+D(nat3+1:nat6,nat6+1:n) = g_ps /2
+! Third row
+D(nat6+1:n,     1:nat3) = D_sp
+D(nat6+1:n,nat3+1:nat6) = -g_sp /2
+D(nat6+1:n,nat6+1:n) = D_ss
+
+end function construct_D_matrix
 
 end module m_solve_phmag
