@@ -17,7 +17,7 @@ PUBLIC :: solve_phmag
 
 contains
 
-subroutine solve_phmag(natom,nmagpert,amus,natom_species,atom_species,&
+subroutine solve_phmag(natom,nmagatom,nmagdir,amus,natom_species,atom_species,&
                       &fname_kpp,fname_kss,fname_kps,&
                       &fname_gpp,fname_gss,fname_gps)
 !! FUNCTION
@@ -25,7 +25,8 @@ subroutine solve_phmag(natom,nmagpert,amus,natom_species,atom_species,&
 !!
 !! INPUTS
 !! natom: number of atoms
-!! nmagpert: number of magnetic perturbations
+!! nmagat: number of magnetic atoms
+!! nmagdir: number of magnetic direction (only 2 is possible atm)
 !! amus: mass of the atoms, in amu
 !! fname_***: name of the corresponding input files
 !!
@@ -36,14 +37,14 @@ subroutine solve_phmag(natom,nmagpert,amus,natom_species,atom_species,&
 !! Compute the coupled phonon-magnon frequencies
 
 !Arguments ------------------------------------
-integer,intent(in) :: natom,nmagpert,natom_species
+integer,intent(in) :: natom,nmagatom,nmagdir,natom_species
 real(dp),intent(in) :: amus(natom)
 integer,intent(in) :: atom_species(natom)
 CHARACTER(len=*) :: fname_kpp,fname_kss,fname_kps
 CHARACTER(len=*) :: fname_gpp,fname_gss,fname_gps
 !Local variables ------------------------------
 ! Scalar
-integer :: io,i,ii,irow,imode,nat3,nat6,n
+integer :: io,i,ii,irow,imode,nat3,nat6,nmagpert,n
 integer :: pmode,nmode,i_signed
 CHARACTER(len=*),PARAMETER :: phmag_char_string(4) = [' P  ', '  M ', '   H', 'AP  ']
 ! Array
@@ -55,6 +56,11 @@ COMPLEX(dp),ALLOCATABLE :: k_ps(:,:) ! ph-sp
 COMPLEX(dp),ALLOCATABLE :: g_ps(:,:)
 COMPLEX(dp),ALLOCATABLE :: k_sp(:,:) ! sp-ph
 COMPLEX(dp),ALLOCATABLE :: g_sp(:,:)
+! Zero arrays for ucpld and bare models
+COMPLEX(dp) :: z_pp(natom*3         ,natom*3         )
+COMPLEX(dp) :: z_ps(natom*3         ,nmagatom*nmagdir)
+COMPLEX(dp) :: z_sp(nmagatom*nmagdir,natom*3         )
+COMPLEX(dp) :: z_ss(nmagatom*nmagdir,nmagatom*nmagdir)
 ! Lapack Arrays
 COMPLEX(dp),ALLOCATABLE :: vr(:,:)
 COMPLEX(dp),ALLOCATABLE :: eigvec(:,:),eigvec_ucpld(:,:),eigvec_bare(:,:)
@@ -69,7 +75,13 @@ REAL(dp),ALLOCATABLE :: phangmom(:,:)
 
 nat3=natom*3
 nat6=natom*6
+nmagpert=nmagatom*nmagdir
 n=nat6+nmagpert
+
+if(nmagdir/=2) then
+  WRITE(*,*) "ERROR"
+  return
+end if
 
 ! read files
 WRITE(*,*) "Read input files (once again)"
@@ -155,15 +167,11 @@ ALLOCATE(eigvec_bare(n,n))
 ALLOCATE(vr(n,n))
 ALLOCATE(phmag_character(3,n))
 ALLOCATE(atomic_character(natom_species,n))
+z_pp(:,:) = czero ! these will serve as dummies for uncoupled and bare systems
+z_ps(:,:) = czero
+z_sp(:,:) = czero
+z_ss(:,:) = czero
 solve: block
-  COMPLEX(dp) :: z_pp(nat3    ,nat3    )
-  COMPLEX(dp) :: z_ps(nat3    ,nmagpert)
-  COMPLEX(dp) :: z_sp(nmagpert,nat3    )
-  COMPLEX(dp) :: z_ss(nmagpert,nmagpert)
-  z_pp(:,:) = czero ! these will serve as dummies for uncoupled and bare systems
-  z_ps(:,:) = czero
-  z_sp(:,:) = czero
-  z_ss(:,:) = czero
   ! Solving full system
   call solve_system(natom,nmagpert,n,&
                    &k_pp,k_ss,k_ps,k_sp,&
@@ -294,38 +302,48 @@ phangmom_block: block
 end block phangmom_block
 
 cryst_angmom: block
-  integer :: cam(n) ! crystal angular momentum
+  integer :: cam(n),cmode ! crystal angular momentum
+  integer :: scam(n) ! spin part of the crystal angular momentum
+  COMPLEX(dp) :: mat_M(n,n)
   WRITE(*,*) "Computing CAM"
-  call compute_cam_phmag(eigvec,natom,nmagpert,n,cam)
-  do imode=1,n/2
-    pmode = imode + n/2
-    WRITE(*,*) imode, cam(pmode)
+  mat_M = construct_M_matrix(natom,nmagpert,n,&
+                            &g_ss,g_ps,g_sp)
+  call compute_cam_phmag(eigvec,natom,nmagatom,nmagdir,n,cam,scam)
+  do imode=1,n!/2
+    ! pmode = imode + n/2
+    cmode = imode - n/2
+    ! WRITE(*,*) imode, cam(pmode), scam(pmode)
+    WRITE(*,*) cmode, cam(imode), scam(imode)
   end do
 end block cryst_angmom
 
-! eigvec_analyze_block: block
-!   integer :: iat, jmode, ppmode
-!   REAL(dp) :: cross_prod(n)
-!   COMPLEX(dp) :: mat_M(n,n)
+eigvec_analyze_block: block
+  integer :: iat, jmode, ppmode
+  REAL(dp) :: cross_prod(n)
+  COMPLEX(dp) :: cross_prod_cplx(n)
+  COMPLEX(dp) :: mat_M(n,n)
 
-!   mat_M = construct_M_matrix(natom,nmagpert,n,&
-!                             &g_ss,g_ps,g_sp)
-!   do imode=21,23 ! 1,n/2
-!     WRITE(*,*) "Mode: ", imode
-!     pmode = n/2 + imode
-!     ! do iat=1,natom
-!     !   WRITE(*,'(i2,2x,6(f12.8,2x))') iat, eigvec(3*(iat-1)+1:3*iat,pmode)
-!     ! end do
-!     do jmode=1,n
-!       ! ppmode = n/2 + jmode
-!       ! projection of coupled modes with uncoupled ones (still accounting for MBC)
-!       cross_prod(jmode) = real(DOT_PRODUCT(eigvec_ucpld(:,jmode), MATMUL(mat_M, eigvec(:,pmode))) / j_dpc)
-!       WRITE(*,*) "Cross product: ", cross_prod(jmode)
-!     end do
-!     WRITE(*,*) "sum(cross product): ", sum(cross_prod)
-!   end do
-!   WRITE(*,*) "Ok, this is not working due to the M-norm not being a real norm I guess..."
-! end block eigvec_analyze_block
+  mat_M = construct_M_matrix(natom,nmagpert,n,&
+                            &g_ss,g_ps,g_sp)
+  do imode=21,25 ! 1,n/2
+    WRITE(*,*) "Mode: ", imode
+    pmode = n/2 + imode
+    cross_prod(:) = zero
+    cross_prod_cplx(:) = czero
+    do jmode=1,n ! /2
+      if (n/2-3 < jmode .and. jmode <= n/2+3) then
+        cycle
+      endif
+      ! projection of coupled modes with uncoupled ones (still accounting for MBC)
+      ! cross_prod(jmode) = real(DOT_PRODUCT(eigvec_ucpld(:,ppmode), MATMUL(mat_M, eigvec_ucpld(:,pmode))) / j_dpc)
+      ! cross_prod(jmode) = real(DOT_PRODUCT(eigvec(:,ppmode), MATMUL(mat_M, eigvec(:,pmode))) / j_dpc)
+      ! cross_prod(jmode) = real(DOT_PRODUCT(eigvec(:,ppmode), MATMUL(mat_M, eigvec_ucpld(:,pmode))) / j_dpc)
+      cross_prod_cplx(jmode) = DOT_PRODUCT(eigvec_bare(:,jmode), MATMUL(mat_M, eigvec(:,pmode))) / j_dpc
+      WRITE(*,'(a,1x,i2,a,f14.8)') "jmode: ", jmode, ", abs(cross prod)**2 (%): ", abs(cross_prod_cplx(jmode))**2*100
+    end do
+    WRITE(*,'(a,f14.8)') "sum(abs(cross product)**2) (%): ", sum(abs(cross_prod_cplx(1:n))**2)*100
+  end do
+end block eigvec_analyze_block
 
 DEALLOCATE(eigvec_bare)
 DEALLOCATE(eigvec_ucpld)

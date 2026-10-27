@@ -300,7 +300,7 @@ end do
 end subroutine compute_phangmom_phmag
 !!***
 
-subroutine compute_cam_phmag(eigvec,natom,nmagpert,n,cam)
+subroutine compute_cam_phmag(eigvec,natom,nmagatom,nmagdir,n,cam,scam)
 !! FUNCTION
 !! Compute the crystal angular momentum of ph-m modes.
 !! m_nu: exp(i m_nu 2pi/3) X_nu = C_3z X_nu
@@ -317,53 +317,89 @@ subroutine compute_cam_phmag(eigvec,natom,nmagpert,n,cam)
 !! cam: contains the crystal angular momentum
 
 !Arguments ------------------------------------
-integer,intent(in) :: natom,nmagpert,n
+integer,intent(in) :: natom,nmagatom,nmagdir,n
 complex(dp),intent(in) :: eigvec(n,n)
-integer,intent(out) :: cam(n)
+integer,intent(out) :: cam(n),scam(n)
 !Local variables ------------------------------
-integer :: idir,imode,pmode,iat
+integer :: idir,imode,pmode,iat,i_mat
+integer :: magat(2),nmagpert
 integer :: at_map(natom)
 real(dp) :: th ! theta
-real(dp) :: C_3z(3,3)
+real(dp) :: C_3z(3,3),C_3z2(2,2)
 real(dp) :: phase(natom)
 complex(dp) :: dotprod
-complex(dp) :: ev_disp(3,natom)
+complex(dp) :: ev_disp(3,natom) ! disp + spin part of the eigenvalue
 complex(dp) :: sym_ev_disp(3,natom)
+complex(dp),allocatable :: ev_spin(:,:)
+complex(dp),allocatable :: sym_ev_spin(:,:)
 ! *************************************************************************
 
 cam(:) = 0
+scam(:) = 0
 ! 1,2 are Cr atom, mapped onto themselves
 ! 3,4,5 rotate unto each other 3,4,5 -> 4,5,3
 ! 6,7,8 rotate unto each other 6,7,8 -> 7,8,6
-at_map = [1,2,4,5,3,7,8,6]
+at_map = [1,2,4,5,3,7,8,6] ! hardcoded for the time being
+if(nmagatom/=2) then
+  WRITE(*,*) "ERROR"
+  return
+end if
+magat = [1,2] ! hardcoded for the time being
 th = 120.0_dp/360.0_dp*2.0_dp*pi ! theta : rotation angle
 C_3z(:,:) = zero
 C_3z(1,1) = cos(th); C_3z(1,2) = -sin(th)
 C_3z(2,1) = sin(th); C_3z(2,2) =  cos(th)
 C_3z(3,3) = one
+C_3z2(:,:) = C_3z(1:2,1:2)
 
 do imode=1,n
-  ! WRITE(*,*) "imode: ", imode
   pmode = imode + n/2
   ev_disp(:,:) = reshape(eigvec(1:3*natom,imode), shape=[3,natom])
 
-  ! WRITE(*,*) "ev_disp:"
-  ! WRITE(*,'(a)') " Re(x)        Im(x)          Re(y)        Im(y)          Re(z)        Im(z)"
-  ! do iat=1,natom
-  !   WRITE(*,'(3(es11.4,2x,es11.4,4x))') ev_disp(1:3,iat)
-  ! end do
   do iat=1,natom
     sym_ev_disp(:,at_map(iat)) = matmul(C_3z(:,:), ev_disp(:,iat))
   end do
   do iat=1,natom
-    ! WRITE(*,*) "iat: ", iat
     dotprod = dot_product(sym_ev_disp(1:3,iat), ev_disp(1:3,iat))
     phase(iat) = atan2(aimag(dotprod), real(dotprod)) / (2*pi)*3
-    ! WRITE(*,*) "phase(iat): ", phase(iat)
   end do
-  ! WRITE(*,*) "Mean phase: ", sum(phase)/natom
   cam(imode) = sum(phase)/natom
 end do
+
+allocate(ev_spin(2,nmagatom))
+allocate(sym_ev_spin(2,nmagatom))
+do imode=1,n
+  pmode = imode + n/2
+  ev_spin(:,:) = reshape(eigvec(6*natom+1:n,imode), shape=[nmagdir,nmagatom])
+
+  do iat=1,nmagatom
+    sym_ev_spin(:,at_map(magat(iat))) = matmul(C_3z2(:,:), ev_spin(:,magat(iat)))
+  end do
+  do iat=1,nmagatom
+  i_mat = magat(iat)
+    dotprod = dot_product(sym_ev_spin(:,i_mat), ev_spin(:,i_mat))
+    phase(iat) = atan2(aimag(dotprod), real(dotprod)) / (2*pi)*3
+    WRITE(*,*) phase(i_mat)
+  end do
+  scam(imode) = sum(phase(1:nmagatom))/nmagatom
+end do
+deallocate(ev_spin)
+deallocate(sym_ev_spin)
+
+! do imode=1,n
+!   ev_disp(:,:) = reshape(eigvec(1:3*natom,imode), shape=[3,natom])
+!   ev_spin(:,:) = reshape(eigvec(6*natom+1:n,imode), shape=[nmagdir,nmagatom])
+!   do iat=1,natom
+!     sym_ev_disp(:,at_map(iat)) = matmul(C_3z(:,:), ev_disp(:,iat))
+!     sym_ev_spin(:,at_map(magat(iat))) = matmul(C_3z2(:,:), ev_spin(:,magat(iat)))
+!   end do
+!   do iat=1,natom
+!     dotprod  = dot_product(sym_ev_disp(1:3,iat), ev_disp(1:3,iat))
+!     dotprod += dot_product(sym_ev_spin(:,i_mat), ev_spin(:,i_mat))
+!     phase(iat) = atan2(aimag(dotprod), real(dotprod)) / (2*pi)*3
+!   end do
+!   cam(imode) = sum(phase)/natom
+! end do
 
 end subroutine compute_cam_phmag
 !!***

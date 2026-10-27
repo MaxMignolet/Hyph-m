@@ -850,7 +850,7 @@ WRITE(*,*)
 
 WRITE(*,*) "Implemented but some cleaning should be done"
 
-call solve_phmag(natom,nmagpert,amus,natom_species,atom_species,&
+call solve_phmag(natom,nmagatom,nmagdir,amus,natom_species,atom_species,&
                 &fname_kpp,fname_kss,fname_kps,&
                 &fname_gpp,fname_gss,fname_gps)
 
