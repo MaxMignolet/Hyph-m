@@ -300,7 +300,7 @@ end do
 end subroutine compute_phangmom_phmag
 !!***
 
-subroutine compute_cam_phmag(eigvec,natom,nmagatom,nmagdir,n,cam,scam)
+subroutine compute_cam_phmag(ev,mat_M,natom,nmagatom,nmagdir,n,cam)
 !! FUNCTION
 !! Compute the crystal angular momentum of ph-m modes.
 !! m_nu: exp(i m_nu 2pi/3) X_nu = C_3z X_nu
@@ -308,39 +308,48 @@ subroutine compute_cam_phmag(eigvec,natom,nmagatom,nmagdir,n,cam,scam)
 !! X_nu: eigenvector for mode nu
 !!
 !! INPUTS
-!! eigvec: ph-mag eigenvector in cart coord
+!! ev(n,n): ph-mag eigenvector in cart coord
+!! mat_M(n,n): M-matrix for orthonormalization
 !! natom: number of atoms
-!! nmagpert: number of magnetic dof
-!! nmode: number of modes
+!! nmagatom: number of magnetic atoms
+!! nmagdor:  number of magnetic directions
+!! n: number of modes (6*natom + nmagatom*nmagdir)
 !!
 !! OUTPUT
-!! cam: contains the crystal angular momentum
+!! cam(n): contains the crystal angular momentum
 
 !Arguments ------------------------------------
 integer,intent(in) :: natom,nmagatom,nmagdir,n
-complex(dp),intent(in) :: eigvec(n,n)
-integer,intent(out) :: cam(n),scam(n)
+complex(dp),intent(in) :: ev(n,n)
+complex(dp),intent(in) :: mat_M(n,n)
+integer,intent(out) :: cam(n)
 !Local variables ------------------------------
-integer :: idir,imode,pmode,iat,i_mat
-integer :: magat(2),nmagpert
+integer :: imode,iat,jat
+integer :: nat3,nat6
+integer :: magat(nmagatom)
 integer :: at_map(natom)
+integer :: mat_map(nmagatom)
 real(dp) :: th ! theta
 real(dp) :: C_3z(3,3),C_3z2(2,2)
-real(dp) :: phase(natom)
-complex(dp) :: dotprod
-complex(dp) :: ev_disp(3,natom) ! disp + spin part of the eigenvalue
-complex(dp) :: sym_ev_disp(3,natom)
-complex(dp),allocatable :: ev_spin(:,:)
-complex(dp),allocatable :: sym_ev_spin(:,:)
+real(dp) :: phase ! (natom)
+complex(dp) :: ratio,m_norm_self,m_norm_rot
+complex(dp) :: ev_u(3,natom) ! disp part of the eigenvalue
+complex(dp) :: ev_p(3,natom) ! vel  part of the eigenvalue
+complex(dp) :: ev_s(nmagdir,nmagatom) ! spin part of the eigenvalue
+complex(dp) :: sym_ev(6*natom+nmagatom*nmagdir)
 ! *************************************************************************
 
 cam(:) = 0
-scam(:) = 0
+nat3 = natom*3
+nat6 = natom*6
+! at_map: mapping of atoms under the C3 sym
+! at_map: same but for magnetic atoms
 ! 1,2 are Cr atom, mapped onto themselves
 ! 3,4,5 rotate unto each other 3,4,5 -> 4,5,3
 ! 6,7,8 rotate unto each other 6,7,8 -> 7,8,6
 at_map = [1,2,4,5,3,7,8,6] ! hardcoded for the time being
-if(nmagatom/=2) then
+mat_map = [1,2] ! hardcoded for the time being
+if(nmagatom/=2 .or. nmagdir/=2) then
   WRITE(*,*) "ERROR"
   return
 end if
@@ -353,53 +362,35 @@ C_3z(3,3) = one
 C_3z2(:,:) = C_3z(1:2,1:2)
 
 do imode=1,n
-  pmode = imode + n/2
-  ev_disp(:,:) = reshape(eigvec(1:3*natom,imode), shape=[3,natom])
+  ! if acoustic mode, set phase to zero as it is often nonsense
+  if (imode >= n/2 - 2 .and. imode <= n/2 + 3) then
+    cam(imode) = 0
+    cycle
+  end if
 
-  do iat=1,natom
-    sym_ev_disp(:,at_map(iat)) = matmul(C_3z(:,:), ev_disp(:,iat))
+  ev_u(:,:) = reshape(ev(     1:nat3,imode), shape=[3,natom])
+  ev_p(:,:) = reshape(ev(nat3+1:nat6,imode), shape=[3,natom])
+  ev_s(:,:) = reshape(ev(nat6+1:   n,imode), shape=[nmagdir,nmagatom])
+  do iat=1,natom ! rotate disp and vel
+    jat = at_map(iat)
+    sym_ev(     3*(jat-1)+1:     3*jat) = matmul(C_3z(:,:), ev_u(:,iat))
+    sym_ev(nat3+3*(jat-1)+1:nat3+3*jat) = matmul(C_3z(:,:), ev_p(:,iat))
   end do
-  do iat=1,natom
-    dotprod = dot_product(sym_ev_disp(1:3,iat), ev_disp(1:3,iat))
-    phase(iat) = atan2(aimag(dotprod), real(dotprod)) / (2*pi)*3
+  do iat=1,nmagatom ! rotate spin
+    jat = mat_map(iat)
+    sym_ev(nat6+nmagdir*(jat-1)+1:nat6+nmagdir*jat) = matmul(C_3z2(:,:), ev_s(:,iat))
   end do
-  cam(imode) = sum(phase)/natom
+  ! take M-norms
+  m_norm_self = DOT_PRODUCT(ev(:,imode), MATMUL(mat_M, ev(:,imode)))
+  m_norm_rot  = DOT_PRODUCT(ev(:,imode), MATMUL(mat_M, sym_ev(:)))
+  ratio = m_norm_rot / m_norm_self
+
+  phase = atan2(aimag(ratio), real(ratio)) / th
+  cam(imode) = nint(-phase)
+  if (abs(cam(imode) + phase) > tol5) then
+    WRITE(*,*) "WARNING: non-integer phase spotted in the CAM computation"
+  end if
 end do
-
-allocate(ev_spin(2,nmagatom))
-allocate(sym_ev_spin(2,nmagatom))
-do imode=1,n
-  pmode = imode + n/2
-  ev_spin(:,:) = reshape(eigvec(6*natom+1:n,imode), shape=[nmagdir,nmagatom])
-
-  do iat=1,nmagatom
-    sym_ev_spin(:,at_map(magat(iat))) = matmul(C_3z2(:,:), ev_spin(:,magat(iat)))
-  end do
-  do iat=1,nmagatom
-  i_mat = magat(iat)
-    dotprod = dot_product(sym_ev_spin(:,i_mat), ev_spin(:,i_mat))
-    phase(iat) = atan2(aimag(dotprod), real(dotprod)) / (2*pi)*3
-    WRITE(*,*) phase(i_mat)
-  end do
-  scam(imode) = sum(phase(1:nmagatom))/nmagatom
-end do
-deallocate(ev_spin)
-deallocate(sym_ev_spin)
-
-! do imode=1,n
-!   ev_disp(:,:) = reshape(eigvec(1:3*natom,imode), shape=[3,natom])
-!   ev_spin(:,:) = reshape(eigvec(6*natom+1:n,imode), shape=[nmagdir,nmagatom])
-!   do iat=1,natom
-!     sym_ev_disp(:,at_map(iat)) = matmul(C_3z(:,:), ev_disp(:,iat))
-!     sym_ev_spin(:,at_map(magat(iat))) = matmul(C_3z2(:,:), ev_spin(:,magat(iat)))
-!   end do
-!   do iat=1,natom
-!     dotprod  = dot_product(sym_ev_disp(1:3,iat), ev_disp(1:3,iat))
-!     dotprod += dot_product(sym_ev_spin(:,i_mat), ev_spin(:,i_mat))
-!     phase(iat) = atan2(aimag(dotprod), real(dotprod)) / (2*pi)*3
-!   end do
-!   cam(imode) = sum(phase)/natom
-! end do
 
 end subroutine compute_cam_phmag
 !!***

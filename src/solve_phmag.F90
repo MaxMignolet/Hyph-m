@@ -224,10 +224,10 @@ phmag_character_mnus_tot(:) = SUM(phmag_character(:,    1:n/2), DIM=2)
 phmag_character_plus_tot(:) = SUM(phmag_character(:,n/2+1:n)  , DIM=2)
 phmag_character_tot(:) = -phmag_character_mnus_tot(:) + phmag_character_plus_tot(:)
 WRITE(*,'(a)') "Totals:"
-WRITE(*,'(1x,a5,1x,3(f14.10),f15.10)') 'Mnus:', phmag_character_mnus_tot(:), SUM(phmag_character_mnus_tot)
-WRITE(*,'(1x,a5,1x,3(f14.10),f15.10)') 'Plus:', phmag_character_plus_tot(:), SUM(phmag_character_plus_tot)
-WRITE(*,'(1x,a5,1x,3(f14.10),f15.10)') 'Tot :', phmag_character_tot     (:), SUM(phmag_character_tot     )
-WRITE(*,*) "Expected: ", nat6, nmagpert
+WRITE(*,'(1x,a5,1x,4(f14.10))') 'Mnus:', phmag_character_mnus_tot(:), SUM(phmag_character_mnus_tot)
+WRITE(*,'(1x,a5,1x,4(f14.10))') 'Plus:', phmag_character_plus_tot(:), SUM(phmag_character_plus_tot)
+WRITE(*,'(1x,a5,1x,4(f14.10))') 'Tot :', phmag_character_tot     (:), SUM(phmag_character_tot     )
+WRITE(*,'(1x,a10,1x,i9,3(i14))') "Expected: ", nat6, nmagpert, 0, n
 
 ! Computing/printing the phonon angular momentum
 phangmom_block: block
@@ -303,22 +303,24 @@ end block phangmom_block
 
 cryst_angmom: block
   integer :: cam(n),cmode ! crystal angular momentum
-  integer :: scam(n) ! spin part of the crystal angular momentum
   COMPLEX(dp) :: mat_M(n,n)
-  WRITE(*,*) "Computing CAM"
+  WRITE(*,'(a)') "Computing CAM"
   mat_M = construct_M_matrix(natom,nmagpert,n,&
                             &g_ss,g_ps,g_sp)
-  call compute_cam_phmag(eigvec,natom,nmagatom,nmagdir,n,cam,scam)
-  do imode=1,n!/2
-    ! pmode = imode + n/2
-    cmode = imode - n/2
+  call compute_cam_phmag(eigvec,mat_M,natom,nmagatom,nmagdir,n,cam)
+  do imode=1,n
+    if (imode <= n/2) then
+      cmode = imode - n/2 - 1
+    else
+      cmode = imode - n/2
+    end if
     ! WRITE(*,*) imode, cam(pmode), scam(pmode)
-    WRITE(*,*) cmode, cam(imode), scam(imode)
+    WRITE(*,'(i4,2x,i2)') cmode, cam(imode)
   end do
 end block cryst_angmom
 
 eigvec_analyze_block: block
-  integer :: iat, jmode, ppmode
+  integer :: jmode
   REAL(dp) :: cross_prod(n)
   COMPLEX(dp) :: cross_prod_cplx(n)
   COMPLEX(dp) :: mat_M(n,n)
