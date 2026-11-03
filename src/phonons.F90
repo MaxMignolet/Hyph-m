@@ -317,6 +317,10 @@ subroutine compute_cam_phmag(ev,mat_M,natom,nmagatom,nmagdir,n,cam)
 !!
 !! OUTPUT
 !! cam(n): contains the crystal angular momentum
+!!
+!! COMMENT
+!! This routine has lots of hardcoded stuff, use with caution if you use
+!! anything other than CrI3/CrBr3
 
 !Arguments ------------------------------------
 integer,intent(in) :: natom,nmagatom,nmagdir,n

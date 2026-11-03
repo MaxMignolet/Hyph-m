@@ -314,38 +314,37 @@ cryst_angmom: block
     else
       cmode = imode - n/2
     end if
-    ! WRITE(*,*) imode, cam(pmode), scam(pmode)
     WRITE(*,'(i4,2x,i2)') cmode, cam(imode)
   end do
 end block cryst_angmom
 
-eigvec_analyze_block: block
-  integer :: jmode
-  REAL(dp) :: cross_prod(n)
-  COMPLEX(dp) :: cross_prod_cplx(n)
-  COMPLEX(dp) :: mat_M(n,n)
+! ! permits to project the coupled modes onto the bare modes
+! ! lots of output, lots of zeroes with it, it would be nice to filter those out
+! ! for conciseness
+! eigvec_analyze_block: block
+!   integer :: jmode
+!   REAL(dp) :: cross_prod(n)
+!   COMPLEX(dp) :: cross_prod_cplx(n)
+!   COMPLEX(dp) :: mat_M(n,n)
 
-  mat_M = construct_M_matrix(natom,nmagpert,n,&
-                            &g_ss,g_ps,g_sp)
-  do imode=21,25 ! 1,n/2
-    WRITE(*,*) "Mode: ", imode
-    pmode = n/2 + imode
-    cross_prod(:) = zero
-    cross_prod_cplx(:) = czero
-    do jmode=1,n ! /2
-      if (n/2-3 < jmode .and. jmode <= n/2+3) then
-        cycle
-      endif
-      ! projection of coupled modes with uncoupled ones (still accounting for MBC)
-      ! cross_prod(jmode) = real(DOT_PRODUCT(eigvec_ucpld(:,ppmode), MATMUL(mat_M, eigvec_ucpld(:,pmode))) / j_dpc)
-      ! cross_prod(jmode) = real(DOT_PRODUCT(eigvec(:,ppmode), MATMUL(mat_M, eigvec(:,pmode))) / j_dpc)
-      ! cross_prod(jmode) = real(DOT_PRODUCT(eigvec(:,ppmode), MATMUL(mat_M, eigvec_ucpld(:,pmode))) / j_dpc)
-      cross_prod_cplx(jmode) = DOT_PRODUCT(eigvec_bare(:,jmode), MATMUL(mat_M, eigvec(:,pmode))) / j_dpc
-      WRITE(*,'(a,1x,i2,a,f14.8)') "jmode: ", jmode, ", abs(cross prod)**2 (%): ", abs(cross_prod_cplx(jmode))**2*100
-    end do
-    WRITE(*,'(a,f14.8)') "sum(abs(cross product)**2) (%): ", sum(abs(cross_prod_cplx(1:n))**2)*100
-  end do
-end block eigvec_analyze_block
+!   mat_M = construct_M_matrix(natom,nmagpert,n,&
+!                             &g_ss,g_ps,g_sp)
+!   do imode=16,18 ! 21,25
+!     WRITE(*,*) "Mode: ", imode
+!     pmode = n/2 + imode
+!     cross_prod(:) = zero
+!     cross_prod_cplx(:) = czero
+!     do jmode=1,n
+!       if (n/2-3 < jmode .and. jmode <= n/2+3) then
+!         cycle
+!       endif
+!       ! projection of coupled modes on bare ones
+!       cross_prod_cplx(jmode) = DOT_PRODUCT(eigvec_bare(:,jmode), MATMUL(mat_M, eigvec(:,pmode))) / j_dpc
+!       WRITE(*,'(a,1x,i2,a,f14.8)') "jmode: ", jmode, ", abs(cross prod)**2 (%): ", abs(cross_prod_cplx(jmode))**2*100
+!     end do
+!     WRITE(*,'(a,f14.8)') "sum(abs(cross product)**2) (%): ", sum(abs(cross_prod_cplx(1:n))**2)*100
+!   end do
+! end block eigvec_analyze_block
 
 DEALLOCATE(eigvec_bare)
 DEALLOCATE(eigvec_ucpld)
