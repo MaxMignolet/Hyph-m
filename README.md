@@ -38,7 +38,7 @@ The abinit input files are also provided for reproducibility. It is not needed t
 # How to cite
 
 For the code and output sections titled "Mignolet26":
- - Mignolet et al., arXiv:2607.26986 (2026). https://doi.org/10.48550/arXiv.2607.26986.
+ - Mignolet et al., SciPost Phys. 21, 147 (2026). https://doi.org/10.21468/SciPostPhys.21.6.147.
 
 This code also implements resolution methods described in:
  - Saparov et al., Phys. Rev. B 105, no. 6 (2022): 064303. https://doi.org/10.1103/PhysRevB.105.064303.
